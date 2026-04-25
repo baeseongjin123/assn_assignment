@@ -6,69 +6,69 @@
 #include <time.h>
 #include <errno.h>
 
-// ================= 시스템 설정 (변경금지) =================
+// ================= System Settings (Do Not Modify) =================
 
-#define M 3             // 대기 차로 크기
-#define N 5             // 주문서 레일 크기 
-#define K 2             // 바리스타 수
-#define TOTAL_CARS 15   // 시뮬레이션할 총 차량 수
+#define M 3             // Waiting lane size
+#define N 5             // Order rail size
+#define K 2             // Number of baristas
+#define TOTAL_CARS 15   // Total number of cars to simulate
 
-// ================= 동기화 변수 및 공유 자원 =================
+// ================= Synchronization Variables and Shared Resources =================
 
-// 주문구역 변수들
+// Drive-thru lane variables
 pthread_mutex_t lane_mutex;
-sem_t cars_in_lane;   // 대기 중인 차량 수
-sem_t taker_ready;    // 접수 직원의 주문 받을 준비 완료 신호
-int waiting_cars = 0; // 현재 대기 차로에 있는 차량 수
+sem_t cars_in_lane;   // Number of waiting cars
+sem_t taker_ready;    // Signal that the order taker is ready
+int waiting_cars = 0; // Current number of cars in the waiting lane
 
-int lane_queue[M];    // 대기 차로 큐
+int lane_queue[M];    // Waiting lane queue
 int lane_in = 0, lane_out = 0;
 
-// 주방구역 변수들
+// Kitchen area variables
 pthread_mutex_t rail_mutex;
-sem_t empty_slots;    // 레일의 빈 공간 수 (초기값 N)
-sem_t filled_slots;   // 레일에 걸린 주문서 수 (초기값 0)
-int rail_count = 0;   // 현재 레일에 걸린 주문서 수
+sem_t empty_slots;    // Number of empty slots on the rail
+sem_t filled_slots;   // Number of orders on the rail
+int rail_count = 0;   // Current number of orders on the rail
 
-int rail_queue[N];    // 주문서 레일 큐
+int rail_queue[N];    // Order rail queue
 int rail_in = 0, rail_out = 0;
 
-// 현재 시간을 출력하기 위한 헬퍼 함수
+// Helper function to print the current time
 void print_time() {
     time_t now = time(NULL);
     struct tm *t = localtime(&now);
     printf("[%02d:%02d:%02d] ", t->tm_hour, t->tm_min, t->tm_sec);
 }
 
-// ================= 스레드 함수 =================
+// ================= Thread Functions =================
 
-// 1. 차량 고객 스레드
+// 1. Car customer thread
 void* car_thread(void* arg) {
     int car_id = *(int*)arg;
     int should_honk = 0;
 
     print_time();
-    printf("차량 [%d]: 드라이브 스루 차로에 진입 시도합니다.\n", car_id);
+    printf("Car [%d]: Trying to enter the drive-thru lane.\n", car_id);
 
     pthread_mutex_lock(&lane_mutex);
 
-    // 대기 차로가 꽉 차 있으면 바로 떠남
+    // If the waiting lane is full, the car leaves immediately
     if (waiting_cars >= M) {
         print_time();
-        printf("차량 [%d]: 대기 줄이 너무 길어 그냥 지나갑니다(Drive away).\n", car_id);
+        printf("Car [%d]: The waiting line is too long. Driving away.\n", car_id);
         pthread_mutex_unlock(&lane_mutex);
         pthread_exit(NULL);
     }
 
-    // 대기 차로에 진입
+    // Enter the waiting lane
     lane_queue[lane_in] = car_id;
     lane_in = (lane_in + 1) % M;
     waiting_cars++;
 
     print_time();
-    printf("차량 [%d]: 대기 차로에 들어왔습니다. (현재 대기 차량 수: %d)\n", car_id, waiting_cars);
+    printf("Car [%d]: Entered the waiting lane. (Current waiting cars: %d)\n", car_id, waiting_cars);
 
-    // 차가 없던 상태였다면 직원이 자고 있었을 가능성이 높으므로 경적
+    // If this is the first car, the order taker may be sleeping
     if (waiting_cars == 1) {
         should_honk = 1;
     }
@@ -77,24 +77,24 @@ void* car_thread(void* arg) {
 
     if (should_honk) {
         print_time();
-        printf("차량 [%d]: 빵빵! 주문 접수 직원을 깨웁니다.\n", car_id);
+        printf("Car [%d]: Honk honk! Waking up the order taker.\n", car_id);
     }
 
-    // 접수 직원에게 차량 도착 알림
+    // Notify the order taker that a car has arrived
     sem_post(&cars_in_lane);
 
     pthread_exit(NULL);
 }
 
-// 2. 주문 접수 직원 스레드
+// 2. Order taker thread
 void* taker_thread(void* arg) {
     (void)arg;
 
     while (1) {
         print_time();
-        printf("주문 접수 직원: 차량이 없어 마이크를 끄고 대기합니다.\n");
+        printf("Order Taker: No cars. Turning off the microphone and waiting.\n");
 
-        // 차량 올 때까지 대기
+        // Wait until a car arrives
         sem_wait(&cars_in_lane);
 
         pthread_mutex_lock(&lane_mutex);
@@ -106,19 +106,19 @@ void* taker_thread(void* arg) {
         pthread_mutex_unlock(&lane_mutex);
 
         print_time();
-        printf("주문 접수 직원: 차량 [%d]의 주문을 받기 시작합니다.\n", car_id);
+        printf("Order Taker: Starting to take order from Car [%d].\n", car_id);
 
-        // 주문 시간: 1~2초
+        // Order time: 1 to 2 seconds
         sleep(rand() % 2 + 1);
 
         print_time();
-        printf("주문 접수 직원: 차량 [%d] 주문 접수 완료. 주문서를 레일로 보냅니다.\n", car_id);
+        printf("Order Taker: Finished taking order from Car [%d]. Sending order to the rail.\n", car_id);
 
-        // 레일이 꽉 찼는지 먼저 확인
+        // Check whether the rail is full
         if (sem_trywait(&empty_slots) != 0) {
             if (errno == EAGAIN) {
                 print_time();
-                printf("주문 접수 직원: 주문서 레일이 꽉 찼습니다. 대기합니다.\n");
+                printf("Order Taker: The order rail is full. Waiting.\n");
                 sem_wait(&empty_slots);
             }
         }
@@ -130,25 +130,25 @@ void* taker_thread(void* arg) {
         rail_count++;
 
         print_time();
-        printf("주문 접수 직원: 차량 [%d]의 주문서를 레일에 등록했습니다. (현재 레일 주문서 수: %d)\n",
+        printf("Order Taker: Registered Car [%d]'s order on the rail. (Current rail orders: %d)\n",
                car_id, rail_count);
 
         pthread_mutex_unlock(&rail_mutex);
 
-        // 바리스타에게 주문서 등록 알림
+        // Notify baristas that an order has been added
         sem_post(&filled_slots);
     }
 
     return NULL;
 }
 
-// 3. 바리스타 스레드
+// 3. Barista thread
 void* barista_thread(void* arg) {
     int barista_id = *(int*)arg;
-    const char* menu = "아이스 아메리카노";
+    const char* menu = "Iced Americano";
 
     while (1) {
-        // 주문서가 생길 때까지 대기
+        // Wait until an order is available
         sem_wait(&filled_slots);
 
         pthread_mutex_lock(&rail_mutex);
@@ -158,42 +158,42 @@ void* barista_thread(void* arg) {
         rail_count--;
 
         print_time();
-        printf("바리스타 [%d]: 차량 [%d]의 주문서를 가져갑니다. (현재 레일 주문서 수: %d)\n",
+        printf("Barista [%d]: Taking Car [%d]'s order from the rail. (Current rail orders: %d)\n",
                barista_id, car_id, rail_count);
 
         pthread_mutex_unlock(&rail_mutex);
 
-        // 레일 빈칸 하나 확보
+        // Free one slot on the rail
         sem_post(&empty_slots);
 
         print_time();
-        printf("바리스타 [%d]: 차량 [%d]의 [%s] 제조 시작.\n", barista_id, car_id, menu);
+        printf("Barista [%d]: Starting to make [%s] for Car [%d].\n", barista_id, menu, car_id);
 
-        // 제조 시간: 최소 3초 이상
-        sleep(rand() % 3 + 3);  // 3~5초
+        // Preparation time: at least 3 seconds
+        sleep(rand() % 3 + 3);  // 3 to 5 seconds
 
         print_time();
-        printf("바리스타 [%d]: 차량 [%d]의 [%s] 제조 완료!\n", barista_id, car_id, menu);
+        printf("Barista [%d]: Finished making [%s] for Car [%d]!\n", barista_id, menu, car_id);
     }
 
     return NULL;
 }
 
-// ================= 메인 함수 (변경 금지) =================
+// ================= Main Function (Do Not Modify) =================
 int main() {
     time_t seed = time(NULL);
     srand(seed);
     
-    printf("[SEED] 랜덤 검증용 시드값: %lu\n", seed);
+    printf("[SEED] Random verification seed value: %lu\n", seed);
 
-    // Mutex 및 세마포어 초기화
+    // Initialize mutexes and semaphores
     pthread_mutex_init(&lane_mutex, NULL);
     pthread_mutex_init(&rail_mutex, NULL);
 
-    sem_init(&cars_in_lane, 0, 0);   // 초기 차량 0
-    sem_init(&taker_ready, 0, 0);    // 초기 직원 비활성
-    sem_init(&empty_slots, 0, N);    // 초기 레일 빈자리 N
-    sem_init(&filled_slots, 0, 0);   // 초기 레일 주문 0
+    sem_init(&cars_in_lane, 0, 0);
+    sem_init(&taker_ready, 0, 0);
+    sem_init(&empty_slots, 0, N);
+    sem_init(&filled_slots, 0, 0);
 
     pthread_t taker;
     pthread_t baristas[K];
@@ -201,33 +201,33 @@ int main() {
     int barista_ids[K];
     int car_ids[TOTAL_CARS];
 
-    // 직원 스레드 생성
+    // Create order taker thread
     pthread_create(&taker, NULL, taker_thread, NULL);
     
-    // 바리스타 스레드 생성
+    // Create barista threads
     for (int i = 0; i < K; i++) {
         barista_ids[i] = i + 1;
         pthread_create(&baristas[i], NULL, barista_thread, &barista_ids[i]);
     }
 
-    // 차량 고객 무작위 도착 시뮬레이션 (0.5초 ~ 2초 간격으로 차량 진입)
+    // Simulate random car arrivals
     for (int i = 0; i < TOTAL_CARS; i++) {
         car_ids[i] = i + 1;
         pthread_create(&cars[i], NULL, car_thread, &car_ids[i]);
         usleep((rand() % 1500 + 500) * 1000);
     }
 
-    // 모든 차량이 진입하고 처리될 때까지 대기
+    // Wait until all cars have entered and been processed
     for (int i = 0; i < TOTAL_CARS; i++) {
         pthread_join(cars[i], NULL);
     }
 
-    // 바리스타가 남은 주문을 모두 처리할 때 까지 대기
+    // Wait until baristas finish remaining orders
     sleep(10);
     print_time();
-    printf("오늘의 영업을 종료합니다.\n");
+    printf("Closing today's business.\n");
 
-    // 자원 해제
+    // Release resources
     pthread_mutex_destroy(&lane_mutex);
     pthread_mutex_destroy(&rail_mutex);
     sem_destroy(&cars_in_lane);
